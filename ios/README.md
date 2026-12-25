@@ -88,6 +88,6 @@ The sketches under `Examples/PacketTunnelProvider/` are not application targets 
 
 ## App, signing, and packaging
 
-Use the [app guide](App/README.md#build-modes) for signing, entitlements, building packages, and [logic tests](App/README.md#focused-logic-tests). An unsigned IPA is not a normal device VPN distribution. `ios/package-ipa.sh` packages an existing .app, and `package-ipk.sh` and fake-sign options are custom-install workflows, not normal App Store or device-distribution instructions.
+Use the [app guide](App/README.md#build-modes) for signing, entitlements, building packages, and [logic tests](App/README.md#focused-logic-tests). An unsigned IPA is not a normal device VPN distribution. `ios/package-ipa.sh` packages an existing .app, and `package-ipk.sh` and fake-sign options are custom-install workflows, not normal App Store or device-distribution instructions. To download the CI unsigned IPA and re-sign the host app plus `OpenPPP2PacketTunnel` locally, see [RESIGN_LOCAL.md](RESIGN_LOCAL.md).
 
 Treat all generated `build/` and `bin/` outputs as local build artifacts. Verify an actual connection, packet flow, and teardown on an entitled device before depending on a build.

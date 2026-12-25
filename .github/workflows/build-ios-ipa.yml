@@ -1,0 +1,132 @@
+name: Build · iOS IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - cursor/miaocchi-ios-ipa-ci-321a
+  pull_request:
+    paths:
+      - "ios/**"
+      - ".github/workflows/build-ios-ipa.yml"
+
+concurrency:
+  group: build-ios-ipa-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  OPENSSL_VERSION: "3.6.2"
+  OPENSSL_SHA256: "aaf51a1fe064384f811daeaeb4ec4dce7340ec8bd893027eee676af31e83a04f"
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  ios-ipa:
+    name: iOS simulator tests and unsigned IPA
+    runs-on: macos-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show toolchain versions
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          xcrun --sdk iphonesimulator --show-sdk-version
+          cmake --version
+          ninja --version
+          swift --version
+          uname -m
+
+      - name: Install build tools and Boost headers
+        run: |
+          brew list cmake >/dev/null 2>&1 || brew install cmake
+          brew list ninja >/dev/null 2>&1 || brew install ninja
+          brew list boost >/dev/null 2>&1 || brew install boost
+          cmake --version
+          ninja --version
+          test -d "$(brew --prefix boost)/include/boost"
+
+      - name: Download OpenSSL source
+        run: |
+          tarball="$RUNNER_TEMP/openssl-${OPENSSL_VERSION}.tar.gz"
+          curl -fsSL -o "$tarball" \
+            "https://github.com/openssl/openssl/releases/download/openssl-${OPENSSL_VERSION}/openssl-${OPENSSL_VERSION}.tar.gz"
+          echo "${OPENSSL_SHA256}  ${tarball}" | shasum -a 256 -c -
+          echo "OPENSSL_TARBALL=$tarball" >> "$GITHUB_ENV"
+
+      - name: Run iOS simulator unit tests
+        working-directory: ios/App
+        run: |
+          sdk_root="$(xcrun --sdk iphonesimulator --show-sdk-path)"
+          swiftc -typecheck \
+            -sdk "$sdk_root" \
+            -target "$(uname -m)-apple-ios15.0-simulator" \
+            -I .. \
+            OpenPPP2PacketTunnel/ProviderOwnedP2PDatagramTransport.swift
+          chmod +x run-tests.sh
+          bash ../../scripts/test-runtime-contract.sh swift
+          ./run-tests.sh
+
+      - name: Build iOS OpenSSL
+        run: |
+          chmod +x ios/build-openssl.sh
+          OPENSSL_TARBALL="$OPENSSL_TARBALL" ./ios/build-openssl.sh
+          test -f bin/openssl-ios/iphoneos-arm64/include/openssl/opensslv.h
+          test -f bin/openssl-ios/iphoneos-arm64/lib/libssl.a
+          test -f bin/openssl-ios/iphoneos-arm64/lib/libcrypto.a
+          test -f bin/openssl-ios/iphonesimulator-x86_64/lib/libssl.a
+          test -f bin/openssl-ios/iphonesimulator-x86_64/lib/libcrypto.a
+
+      - name: Build OpenPPP2.xcframework
+        run: |
+          # ios/CMakeLists.txt looks in /usr/local/include and
+          # /usr/local/opt/openssl/include (Intel Homebrew). On Apple Silicon
+          # runners, expose Boost and the iOS OpenSSL headers built above.
+          brew_prefix="$(brew --prefix)"
+          sudo mkdir -p /usr/local/include /usr/local/opt/openssl
+          sudo rm -rf /usr/local/include/boost /usr/local/include/openssl /usr/local/opt/openssl/include
+          sudo ln -sfn "$brew_prefix/include/boost" /usr/local/include/boost
+          sudo ln -sfn "$PWD/bin/openssl-ios/iphoneos-arm64/include/openssl" \
+            /usr/local/include/openssl
+          sudo ln -sfn "$PWD/bin/openssl-ios/iphoneos-arm64/include" \
+            /usr/local/opt/openssl/include
+          export CPATH="$PWD/bin/openssl-ios/iphoneos-arm64/include:$brew_prefix/include${CPATH:+:$CPATH}"
+          chmod +x ios/build-xcframework.sh
+          ./ios/build-xcframework.sh
+          test -d bin/OpenPPP2.xcframework
+          test -f bin/ios/libopenppp2_ios.a
+          test -f bin/ios-simulator/libopenppp2_ios.a
+
+      - name: Build unsigned IPA
+        run: |
+          chmod +x ios/App/build-unsigned.sh ios/package-ipa.sh
+          SDK=iphoneos CONFIGURATION=Release ./ios/App/build-unsigned.sh
+          test -f bin/ipa/OpenPPP2-iphoneos.ipa
+
+      - name: Verify unsigned IPA contents
+        run: |
+          ipa="bin/ipa/OpenPPP2-iphoneos.ipa"
+          test -f "$ipa"
+          listing="$(unzip -l "$ipa")"
+          printf '%s\n' "$listing"
+          printf '%s\n' "$listing" | grep -F "Payload/OpenPPP2.app/"
+          printf '%s\n' "$listing" | grep -F "Payload/OpenPPP2.app/PlugIns/OpenPPP2PacketTunnel.appex/"
+          work="$RUNNER_TEMP/ipa-verify"
+          rm -rf "$work"
+          mkdir -p "$work"
+          unzip -q "$ipa" -d "$work"
+          test -d "$work/Payload/OpenPPP2.app"
+          test -d "$work/Payload/OpenPPP2.app/PlugIns/OpenPPP2PacketTunnel.appex"
+          test -f "$work/Payload/OpenPPP2.app/OpenPPP2"
+          test -f "$work/Payload/OpenPPP2.app/PlugIns/OpenPPP2PacketTunnel.appex/OpenPPP2PacketTunnel"
+
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: openppp2-ios-unsigned-ipa
+          path: bin/ipa/OpenPPP2-iphoneos.ipa
+          if-no-files-found: error
+          retention-days: 14
