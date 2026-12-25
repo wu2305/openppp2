@@ -25,10 +25,10 @@ env:
 jobs:
   ios-ipa:
     name: iOS simulator tests and unsigned IPA
-    # macos-latest currently maps to macOS 26 arm64. Hosted macOS jobs on this
-    # repository were cancelled twice after ~15 minutes without acquiring a
-    # runner. macos-15 is the same label used by the existing iOS unit-test job.
-    runs-on: macos-15
+    # Hosted macOS arm64 jobs (macos-latest and macos-15) were cancelled after
+    # ~15 minutes without acquiring a runner. Use the Intel image so the iOS
+    # build can still run on a GitHub-hosted Mac.
+    runs-on: macos-15-intel
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
