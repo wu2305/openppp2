@@ -86,17 +86,31 @@ jobs:
       - name: Build OpenPPP2.xcframework
         run: |
           # ios/CMakeLists.txt looks in /usr/local/include and
-          # /usr/local/opt/openssl/include (Intel Homebrew). On Apple Silicon
-          # runners, expose Boost and the iOS OpenSSL headers built above.
-          brew_prefix="$(brew --prefix)"
-          sudo mkdir -p /usr/local/include /usr/local/opt/openssl
-          sudo rm -rf /usr/local/include/boost /usr/local/include/openssl /usr/local/opt/openssl/include
-          sudo ln -sfn "$brew_prefix/include/boost" /usr/local/include/boost
-          sudo ln -sfn "$PWD/bin/openssl-ios/iphoneos-arm64/include/openssl" \
-            /usr/local/include/openssl
-          sudo ln -sfn "$PWD/bin/openssl-ios/iphoneos-arm64/include" \
-            /usr/local/opt/openssl/include
-          export CPATH="$PWD/bin/openssl-ios/iphoneos-arm64/include:$brew_prefix/include${CPATH:+:$CPATH}"
+          # /usr/local/opt/openssl/include. Intel Homebrew already uses those
+          # paths, so only add symlinks when the source is a different directory.
+          boost_include="$(brew --prefix boost)/include"
+          openssl_include="$PWD/bin/openssl-ios/iphoneos-arm64/include"
+          test -f "$boost_include/boost/version.hpp"
+          test -f "$openssl_include/openssl/opensslv.h"
+
+          link_headers() {
+            src=$1
+            dest=$2
+            src_real="$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$src")"
+            dest_real="$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$dest" 2>/dev/null || true)"
+            if [ -n "$dest_real" ] && [ "$src_real" = "$dest_real" ]; then
+              return 0
+            fi
+            sudo mkdir -p "$(dirname "$dest")"
+            sudo rm -rf "$dest"
+            sudo ln -sfn "$src" "$dest"
+          }
+
+          link_headers "$boost_include/boost" /usr/local/include/boost
+          link_headers "$openssl_include/openssl" /usr/local/include/openssl
+          link_headers "$openssl_include" /usr/local/opt/openssl/include
+          export CPATH="$openssl_include:$boost_include${CPATH:+:$CPATH}"
+          test -f /usr/local/include/boost/version.hpp
           chmod +x ios/build-xcframework.sh
           ./ios/build-xcframework.sh
           test -d bin/OpenPPP2.xcframework
